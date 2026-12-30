@@ -1,0 +1,23 @@
+description: Kiwi NXT - la extension incluida Kiwi NXT Tienda puede escribir en la ficha de la tienda de Chrome para poner su barra "Anadir a Kiwi NXT". Chromium bloquea ahi el guion de contenido de todas las extensiones; se abre solo para la Tienda, por su identificador fijo
+author: Kiwi NXT
+
+---
+--- a/extensions/common/permissions/permissions_data.cc
++++ b/extensions/common/permissions/permissions_data.cc
+@@ -150,8 +150,15 @@ bool PermissionsData::IsRestrictedUrl(const GURL& document_url,
+     return true;
+   }
+ 
+-  if (!ExtensionsClient::Get()->IsScriptableURL(document_url, error))
++  // Kiwi NXT: la Tienda incluida pone su barra "Anadir a Kiwi NXT" en la
++  // ficha de la tienda de Chrome. Chromium bloquea escribir ahi a todas las
++  // extensiones; solo se abre para esta, que tiene el identificador fijo.
++  const bool es_tienda_kiwi =
++      extension_id_ == "hcjdabmnhcdmbbbhgpengebklglfamnc";
++  if (!es_tienda_kiwi &&
++      !ExtensionsClient::Get()->IsScriptableURL(document_url, error)) {
+     return true;
++  }
+ 
+   bool allow_on_chrome_urls = switches::AreExtensionsOnChromeURLsAllowed();
+   if (document_url.SchemeIs(content::kChromeUIScheme) &&

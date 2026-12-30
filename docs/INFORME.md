@@ -2257,3 +2257,15 @@ Osmin pidió compilar el APK con lo nuevo de 10.83 a 10.86. La corrida `52651530
 - `pruebas/arbol.sh`: 44 comprobaciones, 7 nuevas. Con el guion anterior fallan 5 de esas 7. También `servidor`, `base`, `tramo` y `errores`, y `shellcheck`.
 
 **Sin probar:** el árbol real de 20 GB, que no se puede bajar desde aquí, y la compilación de los 17 parches nuevos.
+
+### 10.88 La barra de Kiwi NXT Tienda no salia en la tienda de Chrome (30 dic 2026)
+
+**Lo que pasaba:** al abrir la ficha de una extension en `chromewebstore.google.com`, la barra **Anadir a Kiwi NXT** no aparecia. El boton propio de la tienda, **Add to Chrome**, no instala nada en Kiwi NXT. Las pruebas de la Tienda no lo habian visto porque usaban un dominio de mentira para la tienda de Chrome.
+
+**Por que:** Chromium no deja que el guion de contenido de ninguna extension se ejecute en la tienda de Chrome. El bloqueo esta en `PermissionsData::IsRestrictedUrl`, que llama a `ChromeExtensionsClient::IsScriptableURL`, y esa funcion rechaza el dominio de la tienda. La prueba de la Tienda cambiaba `chromewebstore.google.com` por `tienda-chrome.test` para poder usar Chromium de escritorio, y asi el bloqueo no aparecia.
+
+**Que se cambio:** parche nuevo `patches/KiwiNext/kiwi-tienda-en-tienda-chrome.patch`. Abre ese bloqueo solo para la extension incluida Kiwi NXT Tienda, por su identificador fijo `hcjdabmnhcdmbbbhgpengebklglfamnc`. Las demas extensiones siguen sin poder escribir en la tienda de Chrome. Con eso la barra aparece en la ficha y el flujo de baja e instalacion es el mismo que ya funciona en Edge y Opera.
+
+**Que se probo:** `scripts/06-probar-version.sh` comprobo que el parche entra limpio en Chromium 159.0.8154.112 junto con los otros 89 parches de Kiwi NXT. El paso del revisor de CSS de ese mismo script se detuvo en este equipo porque falta `stylelint` en la cache de `~/.cache/kiwi-next`, sin relacion con este cambio.
+
+**Sin probar:** compilar Chromium y ver la barra en la tienda de Chrome en un telefono. Se comprueba al instalar el proximo APK: abrir una ficha de Chrome Web Store, tocar **Anadir a Kiwi NXT** y confirmar la instalacion.
