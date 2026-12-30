@@ -2269,3 +2269,18 @@ Osmin pidió compilar el APK con lo nuevo de 10.83 a 10.86. La corrida `52651530
 **Que se probo:** `scripts/06-probar-version.sh` comprobo que el parche entra limpio en Chromium 159.0.8154.112 junto con los otros 89 parches de Kiwi NXT. El paso del revisor de CSS de ese mismo script se detuvo en este equipo porque falta `stylelint` en la cache de `~/.cache/kiwi-next`, sin relacion con este cambio.
 
 **Sin probar:** compilar Chromium y ver la barra en la tienda de Chrome en un telefono. Se comprueba al instalar el proximo APK: abrir una ficha de Chrome Web Store, tocar **Anadir a Kiwi NXT** y confirmar la instalacion.
+
+### 10.89 Las paginas siguen activas en segundo plano y con la pantalla apagada (30 dic 2026)
+
+**Lo nuevo:** un interruptor en **Ajustes > Video y audio**, **Seguir activo en segundo plano**, encendido de fabrica. Con el, las paginas y sus scripts siguen como si estuvieran a la vista cuando la pestana esta oculta, el navegador esta en otra app o la pantalla esta apagada. Son los tres casos que pidio el dueno del proyecto.
+
+**Que hace:**
+
+- El proceso de la pagina recibe el interruptor `kiwi-keep-running` desde el navegador. En `WebViewImpl::SetVisibilityState` la pagina se marca como visible, y en `WebViewImpl::SetPageFrozen` no se congela. Su planificador sigue visible: los temporizadores no se frenan y la pagina no se congela. `document.hidden` es falso y no se dispara `visibilitychange`, asi que los sitios no se pausan solos.
+- Un servicio en primer plano (`KiwiKeepRunningService`) con una notificacion fija y un permiso de despertar parcial mantiene vivo el proceso, la CPU y la red. La notificacion se llama **Kiwi NXT sigue activo** y trae el boton **Detener**. El servicio va en el modulo base (envoltorio `SplitCompatService`) y su codigo en el modulo chrome, igual que los servicios de descargas y del actor.
+- Se apaga en el mismo interruptor: para el servicio al momento y el cambio de las paginas se aplica al abrir de nuevo el navegador (el aviso de reinicio ya lo hace `KiwiRestartPrompt`).
+- Archivos: `KiwiKeepRunning.java`, `KiwiKeepRunningService.java`, `KiwiKeepRunningServiceImpl.java`, `KiwiMediaSettingsFragment.java`, `kiwi_media_preferences.xml`, `AndroidManifest.xml`, `ProcessInitializationHandler.java`, `chrome_java_sources.gni`, `chrome/android/BUILD.gn`, textos en ingles y en los dos espanoles, `switches.cc/.h`, `render_process_host_impl.cc` y `web_view_impl.cc`.
+
+**Que gasta y que no resuelve:** gasta mas bateria, y por eso se puede apagar. Es un permiso de despertar parcial y un servicio en primer plano: en telefonos con ahorro de bateria agresivo (Samsung) puede hacer falta quitarle la optimizacion de bateria a Kiwi NXT en Ajustes del sistema. La red y los temporizadores siguen; las animaciones que necesitan pintar cuadros (`requestAnimationFrame`) pueden seguir paradas cuando no hay pantalla, porque el sistema no pide cuadros. No se probo en un telefono todavia.
+
+**Que se probo:** el parche nuevo `patches/KiwiNext/zzz-siempre-activo-en-segundo-plano.patch` entra limpio en el orden real de la compilacion, antes de los 15 parches de `helium/` y `upstream-fixes/`, junto con los otros 90 parches de Kiwi NXT (91 en total). Los demas parches siguen entrando sin choques. No se compilo ni se probo en Android; se comprueba con el proximo APK en el telefono.

@@ -1,0 +1,548 @@
+description: Kiwi NXT - opcion "Seguir activo en segundo plano" en Video y audio, encendida de fabrica. Con el, las paginas siguen como si estuvieran a la vista cuando la pestana esta oculta, el navegador esta en otra app o la pantalla esta apagada: sus temporizadores no se frenan y no se congelan. Un servicio en primer plano con una notificacion y un permiso de despertar mantiene vivo el proceso y la red. Gasta mas bateria. Se aplica al abrir el navegador
+author: Kiwi NXT
+
+---
+diff --git a/chrome/android/BUILD.gn b/chrome/android/BUILD.gn
+index e9b9afb..7b154c9 100644
+--- a/chrome/android/BUILD.gn
++++ b/chrome/android/BUILD.gn
+@@ -2203,6 +2203,7 @@ if (_is_default_toolchain) {
+       "java/src/org/chromium/chrome/browser/download/DownloadForegroundService.java",
+       "java/src/org/chromium/chrome/browser/incognito/IncognitoNotificationService.java",
+       "java/src/org/chromium/chrome/browser/init/InitializeFeatureList.java",
++      "java/src/org/chromium/chrome/browser/media/KiwiKeepRunningService.java",
+       "java/src/org/chromium/chrome/browser/media/MediaCaptureNotificationService.java",
+       "java/src/org/chromium/chrome/browser/media/ui/ChromeMediaNotificationControllerServices.java",
+       "java/src/org/chromium/chrome/browser/notifications/NotificationIntentInterceptorService.java",
+diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
+index cdca285..37b0b01 100644
+--- a/chrome/android/chrome_java_sources.gni
++++ b/chrome/android/chrome_java_sources.gni
+@@ -819,6 +819,8 @@ chrome_java_sources = [
+   "java/src/org/chromium/chrome/browser/media/DocumentPictureInPictureActivity.java",
+   "java/src/org/chromium/chrome/browser/media/FullscreenVideoPictureInPictureController.java",
+   "java/src/org/chromium/chrome/browser/media/KiwiBackgroundAudio.java",
++  "java/src/org/chromium/chrome/browser/media/KiwiKeepRunning.java",
++  "java/src/org/chromium/chrome/browser/media/KiwiKeepRunningServiceImpl.java",
+   "java/src/org/chromium/chrome/browser/media/KiwiMediaSettingsFragment.java",
+   "java/src/org/chromium/chrome/browser/media/KiwiPlayer.java",
+   "java/src/org/chromium/chrome/browser/media/KiwiPlayerBridge.java",
+diff --git a/chrome/android/java/AndroidManifest.xml b/chrome/android/java/AndroidManifest.xml
+index 92bac2d..abc0de4 100644
+--- a/chrome/android/java/AndroidManifest.xml
++++ b/chrome/android/java/AndroidManifest.xml
+@@ -986,6 +986,11 @@ by a child template that "extends" this file.
+            android:foregroundServiceType="dataSync" android:exported="false">
+         </service>
+ 
++        <!-- Kiwi NXT: keeps hidden tabs and background scripts running -->
++        <service android:name="org.chromium.chrome.browser.media.KiwiKeepRunningService"
++           android:foregroundServiceType="dataSync" android:exported="false">
++        </service>
++
+         <!-- Download broadcast manager service -->
+         <service android:name="org.chromium.chrome.browser.download.DownloadBroadcastManager"
+             android:exported="false">
+diff --git a/chrome/android/java/res/xml/kiwi_media_preferences.xml b/chrome/android/java/res/xml/kiwi_media_preferences.xml
+index 61be490..2e2b732 100644
+--- a/chrome/android/java/res/xml/kiwi_media_preferences.xml
++++ b/chrome/android/java/res/xml/kiwi_media_preferences.xml
+@@ -12,6 +12,12 @@ found in the LICENSE file.
+         android:summary="@string/kiwi_background_audio_summary"
+         android:persistent="false" />
+ 
++    <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
++        android:key="kiwi_keep_running"
++        android:title="@string/kiwi_keep_running_title"
++        android:summary="@string/kiwi_keep_running_summary"
++        android:persistent="false" />
++
+     <org.chromium.components.browser_ui.settings.ChromeSwitchPreference
+         android:key="kiwi_player"
+         android:title="@string/kiwi_player_title"
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java b/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
+index 39debc0..f9efe77 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/init/ProcessInitializationHandler.java
+@@ -75,6 +75,7 @@ import org.chromium.chrome.browser.language.GlobalAppLocaleController;
+ import org.chromium.chrome.browser.lifetime.ApplicationLifetime;
+ import org.chromium.chrome.browser.locale.LocaleManager;
+ import org.chromium.chrome.browser.media.KiwiBackgroundAudio;
++import org.chromium.chrome.browser.media.KiwiKeepRunning;
+ import org.chromium.chrome.browser.media.MediaCaptureNotificationServiceImpl;
+ import org.chromium.chrome.browser.media.MediaViewerUtils;
+ import org.chromium.chrome.browser.metrics.LaunchMetrics;
+@@ -298,6 +299,8 @@ public class ProcessInitializationHandler {
+         // Kiwi NXT: every process takes this from the command line when it starts.
+         KiwiNightColors.applyToCommandLine();
+         KiwiBackgroundAudio.applyToCommandLine();
++        KiwiKeepRunning.applyToCommandLine();
++        KiwiKeepRunning.start(ContextUtils.getApplicationContext());
+         KiwiSplitClientHello.applyToCommandLine();
+         KiwiPerformanceMode.applyToCommandLine();
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunning.java b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunning.java
+new file mode 100644
+index 0000000..536f2e3
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunning.java
+@@ -0,0 +1,74 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.media;
++
++import android.content.Context;
++import android.content.Intent;
++import android.os.Build;
++import android.util.Log;
++
++import org.chromium.base.CommandLine;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
++import org.chromium.chrome.browser.preferences.KiwiPreferences;
++
++/**
++ * Kiwi NXT: pages keep running when the tab is hidden, the browser is in another app or the screen
++ * is off. The pages read the choice from a command line switch when their process starts, and a
++ * foreground service with a wake lock keeps the browser process and the network alive. A change
++ * needs the browser to be opened again.
++ */
++@NullMarked
++public class KiwiKeepRunning {
++    private static final String TAG = "KiwiKeepRunning";
++
++    // Same as blink::switches::kKiwiKeepRunning.
++    private static final String KEEP_RUNNING_SWITCH = "kiwi-keep-running";
++
++    // What the browser started with.
++    private static @Nullable Boolean sEnabledInUse;
++
++    private KiwiKeepRunning() {}
++
++    /** Whether the user turned it on. */
++    public static boolean isEnabled() {
++        return KiwiPreferences.isEnabled(ChromePreferenceKeys.KIWI_KEEP_RUNNING);
++    }
++
++    /** Tells the pages about the chosen option. Must run before the native library starts. */
++    public static void applyToCommandLine() {
++        if (sEnabledInUse != null) return;
++
++        boolean enabled = isEnabled();
++        sEnabledInUse = enabled;
++        if (enabled) CommandLine.getInstance().appendSwitch(KEEP_RUNNING_SWITCH);
++    }
++
++    /** Starts the foreground service that keeps the browser alive in the background. */
++    public static void start(Context context) {
++        if (!isEnabled()) return;
++        try {
++            Intent intent = new Intent(context, KiwiKeepRunningService.class);
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                context.startForegroundService(intent);
++            } else {
++                context.startService(intent);
++            }
++        } catch (RuntimeException e) {
++            Log.w(TAG, "No se pudo iniciar el servicio de segundo plano.", e);
++        }
++    }
++
++    /** Stops the foreground service. */
++    public static void stop(Context context) {
++        context.stopService(new Intent(context, KiwiKeepRunningService.class));
++    }
++
++    /** Whether the browser has to be opened again to apply the chosen option. */
++    public static boolean isChangePending() {
++        return sEnabledInUse != null && sEnabledInUse.booleanValue() != isEnabled();
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningService.java b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningService.java
+new file mode 100644
+index 0000000..a4260f4
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningService.java
+@@ -0,0 +1,21 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.media;
++
++import org.chromium.base.SplitCompatService;
++import org.chromium.build.annotations.IdentifierNameString;
++import org.chromium.build.annotations.NullMarked;
++
++/** Kiwi NXT: wrapper in the base module for {@link KiwiKeepRunningServiceImpl}. */
++@NullMarked
++public class KiwiKeepRunningService extends SplitCompatService {
++    @SuppressWarnings("FieldCanBeFinal") // @IdentifierNameString requires non-final
++    private static @IdentifierNameString String sImplClassName =
++            "org.chromium.chrome.browser.media.KiwiKeepRunningServiceImpl";
++
++    public KiwiKeepRunningService() {
++        super(sImplClassName);
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningServiceImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningServiceImpl.java
+new file mode 100644
+index 0000000..a7593d5
+--- /dev/null
++++ b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiKeepRunningServiceImpl.java
+@@ -0,0 +1,142 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++package org.chromium.chrome.browser.media;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.app.Service;
++import android.content.Intent;
++import android.content.pm.ServiceInfo;
++import android.os.Build;
++import android.os.IBinder;
++import android.os.PowerManager;
++
++import org.chromium.base.SplitCompatService;
++import org.chromium.build.annotations.NullMarked;
++import org.chromium.build.annotations.Nullable;
++import org.chromium.chrome.R;
++
++/**
++ * Kiwi NXT: keeps the browser process, the renderers and the network alive while the browser is in
++ * the background or the screen is off. The partial wake lock keeps the CPU awake so timers keep
++ * running; the notification lets the user stop it.
++ */
++@NullMarked
++public class KiwiKeepRunningServiceImpl extends SplitCompatService.Impl {
++    private static final String CHANNEL_ID = "kiwi_keep_running";
++    private static final int NOTIFICATION_ID = 7061;
++    private static final String ACTION_STOP =
++            "org.chromium.chrome.browser.media.KIWI_KEEP_RUNNING_STOP";
++
++    private @Nullable PowerManager.WakeLock mWakeLock;
++
++    @Override
++    public void onCreate() {
++        Service service = getService();
++        createChannel(service);
++
++        Notification notification = buildNotification(service);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            service.startForeground(
++                    NOTIFICATION_ID,
++                    notification,
++                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
++        } else {
++            service.startForeground(NOTIFICATION_ID, notification);
++        }
++
++        PowerManager powerManager = service.getSystemService(PowerManager.class);
++        if (powerManager != null) {
++            PowerManager.WakeLock wakeLock =
++                    powerManager.newWakeLock(
++                            PowerManager.PARTIAL_WAKE_LOCK, "KiwiNXT:keepRunning");
++            wakeLock.setReferenceCounted(false);
++            wakeLock.acquire();
++            mWakeLock = wakeLock;
++        }
++    }
++
++    @Override
++    public int onStartCommand(@Nullable Intent intent, int flags, int startId) {
++        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
++            getService().stopForeground(Service.STOP_FOREGROUND_REMOVE);
++            getService().stopSelf();
++            return Service.START_NOT_STICKY;
++        }
++        return Service.START_STICKY;
++    }
++
++    @Override
++    public void onDestroy() {
++        getService().stopForeground(Service.STOP_FOREGROUND_REMOVE);
++        PowerManager.WakeLock wakeLock = mWakeLock;
++        mWakeLock = null;
++        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
++    }
++
++    @Override
++    public @Nullable IBinder onBind(Intent intent) {
++        return null;
++    }
++
++    private void createChannel(Service service) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
++        NotificationManager manager = service.getSystemService(NotificationManager.class);
++        if (manager == null) return;
++        NotificationChannel channel =
++                new NotificationChannel(
++                        CHANNEL_ID,
++                        service.getString(R.string.kiwi_keep_running_notification_title),
++                        NotificationManager.IMPORTANCE_LOW);
++        channel.setDescription(
++                service.getString(R.string.kiwi_keep_running_notification_text));
++        manager.createNotificationChannel(channel);
++    }
++
++    private Notification buildNotification(Service service) {
++        @Nullable Intent openIntent =
++                service.getPackageManager().getLaunchIntentForPackage(service.getPackageName());
++        @Nullable PendingIntent contentIntent = null;
++        if (openIntent != null) {
++            openIntent.setFlags(
++                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
++            contentIntent =
++                    PendingIntent.getActivity(
++                            service,
++                            0,
++                            openIntent,
++                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++        }
++
++        Intent stopIntent = new Intent(service, KiwiKeepRunningService.class).setAction(ACTION_STOP);
++        PendingIntent stopPendingIntent =
++                PendingIntent.getService(
++                        service,
++                        1,
++                        stopIntent,
++                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
++
++        Notification.Builder builder =
++                new Notification.Builder(service, CHANNEL_ID)
++                        .setSmallIcon(android.R.drawable.ic_dialog_info)
++                        .setContentTitle(
++                                service.getString(
++                                        R.string.kiwi_keep_running_notification_title))
++                        .setContentText(
++                                service.getString(R.string.kiwi_keep_running_notification_text))
++                        .setOngoing(true)
++                        .setCategory(Notification.CATEGORY_SERVICE)
++                        .addAction(
++                                new Notification.Action.Builder(
++                                                android.R.drawable.ic_dialog_info,
++                                                service.getString(R.string.kiwi_keep_running_stop),
++                                                stopPendingIntent)
++                                        .build());
++        if (contentIntent != null) builder.setContentIntent(contentIntent);
++        return builder.build();
++    }
++}
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiMediaSettingsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiMediaSettingsFragment.java
+index e8153f2..8efac49 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiMediaSettingsFragment.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/media/KiwiMediaSettingsFragment.java
+@@ -24,6 +24,7 @@ import org.chromium.components.browser_ui.settings.SettingsUtils;
+ @NullMarked
+ public class KiwiMediaSettingsFragment extends ChromeBaseSettingsFragment {
+     private static final String PREF_BACKGROUND_AUDIO = "kiwi_background_audio";
++    private static final String PREF_KEEP_RUNNING = "kiwi_keep_running";
+     private static final String PREF_PLAYER = "kiwi_player";
+ 
+     private final SettableMonotonicObservableSupplier<String> mPageTitle =
+@@ -44,6 +45,22 @@ public class KiwiMediaSettingsFragment extends ChromeBaseSettingsFragment {
+                     return true;
+                 });
+ 
++        ChromeSwitchPreference keepRunning =
++                (ChromeSwitchPreference) findPreference(PREF_KEEP_RUNNING);
++        keepRunning.setChecked(KiwiKeepRunning.isEnabled());
++        keepRunning.setOnPreferenceChangeListener(
++                (preference, newValue) -> {
++                    boolean enabled = (boolean) newValue;
++                    KiwiPreferences.setEnabled(
++                            ChromePreferenceKeys.KIWI_KEEP_RUNNING, enabled);
++                    if (enabled) {
++                        KiwiKeepRunning.start(requireContext());
++                    } else {
++                        KiwiKeepRunning.stop(requireContext());
++                    }
++                    return true;
++                });
++
+         ChromeSwitchPreference player = (ChromeSwitchPreference) findPreference(PREF_PLAYER);
+         player.setChecked(KiwiPreferences.isEnabled(ChromePreferenceKeys.KIWI_PLAYER));
+         player.setOnPreferenceChangeListener(
+@@ -56,7 +73,9 @@ public class KiwiMediaSettingsFragment extends ChromeBaseSettingsFragment {
+     @Override
+     public void onDestroy() {
+         super.onDestroy();
+-        KiwiRestartPrompt.onSettingsDestroyed(this, KiwiBackgroundAudio.isChangePending());
++        KiwiRestartPrompt.onSettingsDestroyed(
++                this,
++                KiwiBackgroundAudio.isChangePending() || KiwiKeepRunning.isChangePending());
+     }
+ 
+     @Override
+diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
+index 8db130b..9a1e30d 100644
+--- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
++++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
+@@ -544,6 +544,7 @@ public final class ChromePreferenceKeys {
+     public static final String KIWI_EDGE_SWIPE_NAVIGATION = "Chrome.Kiwi.EdgeSwipeNavigation";
+     public static final String KIWI_FRAME_LIMIT = "Chrome.Kiwi.FrameLimit";
+     public static final String KIWI_KEEP_BAR_TEXT = "Chrome.Kiwi.KeepBarText";
++    public static final String KIWI_KEEP_RUNNING = "Chrome.Kiwi.KeepRunning";
+     public static final String KIWI_MENU_EXTENSIONS_FIRST = "Chrome.Kiwi.MenuExtensionsFirst";
+     public static final String KIWI_MENU_SHEET = "Chrome.Kiwi.MenuSheet";
+     public static final String KIWI_NIGHT_CONTRAST = "Chrome.Kiwi.NightContrast";
+@@ -1347,6 +1348,7 @@ public final class ChromePreferenceKeys {
+                 KIWI_EDGE_SWIPE_NAVIGATION,
+                 KIWI_FRAME_LIMIT,
+                 KIWI_KEEP_BAR_TEXT,
++                KIWI_KEEP_RUNNING,
+                 KIWI_MENU_EXTENSIONS_FIRST,
+                 KIWI_MENU_SHEET,
+                 KIWI_NIGHT_CONTRAST,
+diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/KiwiPreferences.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/KiwiPreferences.java
+index 93959ea..e475ce6 100644
+--- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/KiwiPreferences.java
++++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/KiwiPreferences.java
+@@ -210,10 +210,12 @@ public class KiwiPreferences {
+     private static boolean getDefault(String key) {
+         // Swiping from the edges already works in Chromium: its switch only lets people turn it
+         // off. Looking for updates matters for security. The bottom bar starts with all its
+-        // buttons. Everything else changes how the browser behaves, so it starts off.
++        // buttons. Keeping pages alive starts on so that it works out of the box. Everything else
++        // changes how the browser behaves, so it starts off.
+         return ChromePreferenceKeys.KIWI_EDGE_SWIPE_NAVIGATION.equals(key)
+                 || ChromePreferenceKeys.KIWI_UPDATE_AUTO.equals(key)
+                 || ChromePreferenceKeys.KIWI_BAR_BUTTON_HOME.equals(key)
+-                || ChromePreferenceKeys.KIWI_BAR_BUTTON_NEW_TAB.equals(key);
++                || ChromePreferenceKeys.KIWI_BAR_BUTTON_NEW_TAB.equals(key)
++                || ChromePreferenceKeys.KIWI_KEEP_RUNNING.equals(key);
+     }
+ }
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 3a3d43b..855887b 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -2546,6 +2546,21 @@ Your Google account may have other forms of browsing history like searches and a
+       <message name="IDS_KIWI_BACKGROUND_AUDIO_SUMMARY" desc="Summary of the switch that lets the sound of videos go on when the screen is off or the user is in another app.">
+         The sound of a video goes on when you turn off the screen or open another app or tab. The picture stops, to save battery. You can pause it from the notification.
+       </message>
++      <message name="IDS_KIWI_KEEP_RUNNING_TITLE" desc="Title of the switch that keeps pages and their scripts running when the browser is in the background or the screen is off.">
++        Keep running in background
++      </message>
++      <message name="IDS_KIWI_KEEP_RUNNING_SUMMARY" desc="Summary of the switch that keeps pages and their scripts running when the browser is in the background or the screen is off.">
++        Pages and their scripts keep running at full speed when the tab is hidden, the browser is in another app, or the screen is off. It uses more battery.
++      </message>
++      <message name="IDS_KIWI_KEEP_RUNNING_NOTIFICATION_TITLE" desc="Title of the notification that keeps the browser alive in the background.">
++        Kiwi NXT is still running
++      </message>
++      <message name="IDS_KIWI_KEEP_RUNNING_NOTIFICATION_TEXT" desc="Text of the notification that keeps the browser alive in the background.">
++        Pages and their scripts keep running in the background.
++      </message>
++      <message name="IDS_KIWI_KEEP_RUNNING_STOP" desc="Button of the notification that stops the browser from running in the background.">
++        Stop
++      </message>
+       <message name="IDS_KIWI_PLAYER_TITLE" desc="Title of the switch that puts controls with gestures over the videos in full screen.">
+         Player with gestures
+       </message>
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_es-419.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_es-419.xtb
+index 8533f0c..b3ac94e 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_es-419.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_es-419.xtb
+@@ -2337,4 +2337,9 @@ Para cambiar este parámetro de configuración, <ph name="BEGIN_LINK" />borra lo
+ <translation id="992745192656291733"><ph name="TAB_COUNT" /> pestañas</translation>
+ <translation id="996149300115483134">Se cerró el menú de la tarjeta de feed</translation>
+ <translation id="99907655649633293"><ph name="TAB_TITLE" />, pestaña de incógnito</translation>
++<translation id="10929744426616306282">Seguir activo en segundo plano</translation>
++<translation id="1925170397456757409">Las páginas y sus scripts siguen a toda velocidad cuando la pestaña está oculta, el navegador está en otra app o la pantalla está apagada. Gasta más batería.</translation>
++<translation id="2470055713479253844">Kiwi NXT sigue activo</translation>
++<translation id="16939725992015257616">Las páginas y sus scripts siguen funcionando en segundo plano.</translation>
++<translation id="1272079795634619415">Detener</translation>
+ </translationbundle>
+\ No newline at end of file
+diff --git a/chrome/browser/ui/android/strings/translations/android_chrome_strings_es.xtb b/chrome/browser/ui/android/strings/translations/android_chrome_strings_es.xtb
+index 7bfafc9..02b38f5 100644
+--- a/chrome/browser/ui/android/strings/translations/android_chrome_strings_es.xtb
++++ b/chrome/browser/ui/android/strings/translations/android_chrome_strings_es.xtb
+@@ -2337,4 +2337,9 @@ Para cambiar este ajuste, <ph name="BEGIN_LINK" />elimina los datos de Chrome de
+ <translation id="992745192656291733"><ph name="TAB_COUNT" /> pestañas</translation>
+ <translation id="996149300115483134">El menú de la tarjeta del feed está cerrado</translation>
+ <translation id="99907655649633293"><ph name="TAB_TITLE" />, pestaña de Incógnito</translation>
++<translation id="10929744426616306282">Seguir activo en segundo plano</translation>
++<translation id="1925170397456757409">Las páginas y sus scripts siguen a toda velocidad cuando la pestaña está oculta, el navegador está en otra app o la pantalla está apagada. Gasta más batería.</translation>
++<translation id="2470055713479253844">Kiwi NXT sigue activo</translation>
++<translation id="16939725992015257616">Las páginas y sus scripts siguen funcionando en segundo plano.</translation>
++<translation id="1272079795634619415">Detener</translation>
+ </translationbundle>
+\ No newline at end of file
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+index 7c67fb4..278d4fb 100644
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -4135,6 +4135,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+ #if BUILDFLAG(IS_CHROMEOS)
+       switches::kSchedulerBoostUrgent,
+ #endif
++      blink::switches::kKiwiKeepRunning,
+   };
+   renderer_cmd->CopySwitchesFrom(browser_cmd, kSwitchNames);
+ 
+diff --git a/third_party/blink/common/switches.cc b/third_party/blink/common/switches.cc
+index 4119c0f..f67b90a 100644
+--- a/third_party/blink/common/switches.cc
++++ b/third_party/blink/common/switches.cc
+@@ -204,5 +204,9 @@ const char kRestrictBackgroundFetchFromServiceWorker[] =
+ // A switch passed to renderer processes hosting Top Chrome WebUI.
+ const char kTopChromeWebUI[] = "top-chrome-webui";
+ 
++// Kiwi NXT: pages keep running when they are not visible: hidden tab, another
++// app or screen off (see KiwiKeepRunning.java).
++const char kKiwiKeepRunning[] = "kiwi-keep-running";
++
+ }  // namespace switches
+ }  // namespace blink
+diff --git a/third_party/blink/public/common/switches.h b/third_party/blink/public/common/switches.h
+index 1ac84c4..2d382df 100644
+--- a/third_party/blink/public/common/switches.h
++++ b/third_party/blink/public/common/switches.h
+@@ -71,6 +71,7 @@ BLINK_COMMON_EXPORT extern const char kXSLTEnabledPolicy[];
+ BLINK_COMMON_EXPORT extern const char
+     kRestrictBackgroundFetchFromServiceWorker[];
+ BLINK_COMMON_EXPORT extern const char kTopChromeWebUI[];
++BLINK_COMMON_EXPORT extern const char kKiwiKeepRunning[];
+ }  // namespace switches
+ }  // namespace blink
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index 61f4ca7..ace08d9 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -4412,6 +4412,13 @@ void WebViewImpl::SetVisibilityState(
+     mojom::blink::PageVisibilityState visibility_state,
+     bool is_initial_state) {
+   DCHECK(GetPage());
++  // Kiwi NXT: the page keeps running when it is not visible (see
++  // KiwiKeepRunning.java). Its scheduler stays visible, so timers are not
++  // throttled and the page is not frozen.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kKiwiKeepRunning)) {
++    visibility_state = mojom::blink::PageVisibilityState::kVisible;
++  }
+   GetPage()->SetVisibilityState(visibility_state, is_initial_state);
+   // Do not throttle if the page should be painting.
+   bool is_visible =
+@@ -4449,6 +4456,12 @@ LocalFrame* WebViewImpl::FocusedLocalFrameInWidget() const {
+ }
+ 
+ void WebViewImpl::SetPageFrozen(bool frozen) {
++  // Kiwi NXT: a page that has to keep running is never frozen. Skipping the
++  // call also avoids the DCHECK for freezing a page that is visible.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kKiwiKeepRunning)) {
++    return;
++  }
+   Scheduler()->SetPageFrozen(frozen);
+ }
+ 
